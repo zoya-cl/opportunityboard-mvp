@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Opportunity Board — Departures</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #0B0E14;
+    --panel: #12151C;
+    --panel-alt: #171B24;
+    --amber: #FFB000;
+    --amber-dim: #7A5400;
+    --amber-glow: rgba(255,176,0,0.18);
+    --text-muted: #6B7280;
+    --text-soft: #9AA3B2;
+    --text-bright: #E9EDF5;
+    --status-open: #33C17D;
+    --status-soon: #FF6B4A;
+    --status-closed: #4B5563;
+    --divider: #232837;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background: radial-gradient(ellipse at top, #10141d 0%, var(--bg) 55%);
+    color: var(--text-bright);
+    font-family: 'Inter', sans-serif;
+    padding: 0;
+    min-height: 100vh;
+  }
+  .rivets{
+    height: 6px;
+    background: repeating-linear-gradient(90deg, var(--amber-dim) 0 3px, transparent 3px 22px);
+    opacity: .55;
+  }
+  header{
+    padding: 28px clamp(16px, 4vw, 48px) 18px;
+    border-bottom: 1px solid var(--divider);
+    display:flex;
+    justify-content:space-between;
+    align-items:flex-end;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .brand-eyebrow{
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 3px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  h1{
+    font-family: 'Oswald', sans-serif;
+    font-weight: 700;
+    letter-spacing: 1px;
+    font-size: clamp(28px, 4vw, 42px);
+    margin: 0;
+    color: var(--amber);
+    text-shadow: 0 0 24px var(--amber-glow);
+  }
+  .clock-block{
+    font-family:'IBM Plex Mono', monospace;
+    text-align:right;
+    color: var(--text-soft);
+  }
+  .clock-block .time{
+    font-size: 22px;
+    color: var(--amber);
+    letter-spacing: 2px;
+  }
+  .data-banner{
+    margin: 16px clamp(16px, 4vw, 48px) 0;
+    padding: 10px 16px;
+    border: 1px dashed var(--amber-dim);
+    background: rgba(255,176,0,0.05);
+    border-radius: 4px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px;
+    color: var(--text-soft);
+    display:flex;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .data-banner strong{ color: var(--amber); }
+
+  /* NEXT DEPARTURE hero strip */
+  .next-departure{
+    margin: 22px clamp(16px, 4vw, 48px) 0;
+    background: linear-gradient(180deg, var(--panel-alt), var(--panel));
+    border: 1px solid var(--divider);
+    border-left: 4px solid var(--amber);
+    border-radius: 6px;
+    padding: 16px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .next-departure .label{
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 3px;
+    color: var(--status-soon);
+    margin-bottom: 4px;
+  }
+  .next-departure .title{
+    font-family: 'Oswald', sans-serif;
+    font-size: 20px;
+    font-weight: 600;
+  }
+  .next-departure .meta{ color: var(--text-soft); font-size: 13px; margin-top:2px; }
+  .next-departure .countdown{
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 24px;
+    color: var(--amber);
+  }
+
+  /* Controls */
+  .controls{
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    margin-top: 22px;
+    padding: 14px clamp(16px, 4vw, 48px);
+    background: rgba(11,14,20,0.92);
+    backdrop-filter: blur(6px);
+    border-top: 1px solid var(--divider);
+    border-bottom: 1px solid var(--divider);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+  }
+  .search-box{
+    flex: 1 1 220px;
+    display:flex;
+    align-items:center;
+    background: var(--panel);
+    border: 1px solid var(--divider);
+    border-radius: 4px;
+    padding: 8px 12px;
+  }
+  .search-box input{
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text-bright);
+    font-family: 'Inter', sans-serif;
+    font-size: 14px;
+    width: 100%;
+  }
+  .search-box svg{ flex-shrink:0; margin-right:8px; opacity:.6; }
+
+  .chip-group{ display:flex; gap:6px; flex-wrap: wrap; }
+  .chip{
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 7px 12px;
+    border-radius: 3px;
+    border: 1px solid var(--divider);
+    background: var(--panel);
+    color: var(--text-soft);
+    cursor: pointer;
+    transition: all .15s ease;
+    user-select: none;
+  }
+  .chip:hover{ border-color: var(--amber-dim); color: var(--text-bright); }
+  .chip.active{
+    background: var(--amber);
+    color: #1a1200;
+    border-color: var(--amber);
+    font-weight: 600;
+  }
+
+  select#sortSelect{
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 12px;
+    background: var(--panel);
+    color: var(--text-soft);
+    border: 1px solid var(--divider);
+    border-radius: 4px;
+    padding: 8px 10px;
+  }
+
+  .count-tag{
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-left: auto;
+  }
+
+  /* Board */
+  .board-wrap{ padding: 6px clamp(16px, 4vw, 48px) 60px; }
+  .board-head{
+    display:grid;
+    grid-template-columns: 100px 110px 2.1fr 1.3fr 1fr 150px 90px;
+    gap: 12px;
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 10.5px;
+    letter-spacing: 2px;
+    color: var(--text-muted);
+    padding: 10px 14px;
+    text-transform: uppercase;
+  }
+  .row{
+    display:grid;
+    grid-template-columns: 100px 110px 2.1fr 1.3fr 1fr 150px 90px;
+    gap: 12px;
+    align-items:center;
+    background: var(--panel);
+    border: 1px solid var(--divider);
+    border-radius: 4px;
+    padding: 14px;
+    margin-bottom: 6px;
+    animation: flip-in .35s ease both;
+  }
+  @keyframes flip-in{
+    from{ transform: rotateX(-90deg); opacity: 0; }
+    to{ transform: rotateX(0deg); opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce){
+    .row{ animation: none; }
+  }
+  .status-pill{
+    display:inline-flex;
+    align-items:center;
+    gap:6px;
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 10.5px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 4px 8px;
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+  .dot{ width:7px; height:7px; border-radius:50%; flex-shrink:0; }
+  .status-open .dot{ background: var(--status-open); box-shadow: 0 0 8px var(--status-open); }
+  .status-open{ color: var(--status-open); background: rgba(51,193,125,0.08); }
+  .status-soon .dot{ background: var(--status-soon); box-shadow: 0 0 8px var(--status-soon); animation: pulse 1.4s infinite; }
+  .status-soon{ color: var(--status-soon); background: rgba(255,107,74,0.1); }
+  .status-closed .dot{ background: var(--status-closed); }
+  .status-closed{ color: var(--status-closed); background: rgba(75,85,99,0.08); }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:.35;} }
+
+  .type-badge{
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 1px;
+    padding: 3px 7px;
+    border-radius: 3px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    border: 1px solid var(--divider);
+    color: var(--text-soft);
+  }
+  .type-hackathon{ border-color:#4a3a12; color:#ffcf6b; }
+  .type-internship{ border-color:#123a2e; color:#6bffcf; }
+  .type-competition{ border-color:#2a1240; color:#c79bff; }
+
+  .title-cell .title{ font-weight:600; font-size: 14.5px; line-height:1.3; }
+  .title-cell .org{ font-size: 12px; color: var(--text-soft); margin-top:2px; }
+
+  .loc-cell{ font-size: 12.5px; color: var(--text-soft); }
+  .elig-cell{ font-size: 11.5px; color: var(--text-muted); line-height:1.3; }
+
+  .closes-cell{ font-family:'IBM Plex Mono', monospace; font-size: 12px; }
+  .closes-cell .date{ color: var(--text-bright); }
+  .closes-cell .rel{ font-size:11px; margin-top:2px; }
+
+  .source-tag{ font-family:'IBM Plex Mono', monospace; font-size:10.5px; color: var(--text-muted); text-transform:uppercase; }
+
+  .view-link{
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 11px;
+    color: var(--amber);
+    text-decoration: none;
+    border: 1px solid var(--amber-dim);
+    padding: 6px 9px;
+    border-radius: 3px;
+    white-space: nowrap;
+    transition: background .15s;
+  }
+  .view-link:hover{ background: var(--amber-glow); }
+
+  .empty-state{
+    text-align:center;
+    padding: 60px 20px;
+    color: var(--text-muted);
+    font-family:'IBM Plex Mono', monospace;
+  }
+
+  @media (max-width: 900px){
+    .board-head{ display:none; }
+    .row{
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+    .row > div{ display:flex; justify-content:space-between; gap: 10px; }
+    .row > div::before{
+      content: attr(data-label);
+      font-family:'IBM Plex Mono', monospace;
+      font-size: 10px;
+      color: var(--text-muted);
+      letter-spacing: 1px;
+      flex-shrink:0;
+    }
+    .title-cell{ flex-direction:column; align-items:flex-start !important; }
+    .title-cell::before{ display:none; }
+  }
+
+  footer{
+    text-align:center;
+    padding: 20px;
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 11px;
+    color: var(--text-muted);
+    border-top: 1px solid var(--divider);
+  }
+</style>
+</head>
+<body>
+
+<div class="rivets"></div>
+<header>
+  <div>
+    <div class="brand-eyebrow">Platform 01 · India</div>
+    <h1>OPPORTUNITY BOARD</h1>
+  </div>
+  <div class="clock-block">
+    <div class="time" id="liveClock">--:--:--</div>
+    <div id="liveDate">—</div>
+  </div>
+</header>
+
+<div class="data-banner" id="dataBanner">
+  <span>Loading <strong>all_listings.json</strong>…</span>
+</div>
+
+<div class="next-departure" id="nextDeparture" style="display:none;"></div>
+
+<div class="controls">
+  <div class="search-box">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9AA3B2" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <input type="text" id="searchInput" placeholder="Search title, org, location…">
+  </div>
+  <div class="chip-group" id="typeChips">
+    <div class="chip active" data-type="all">All</div>
+    <div class="chip" data-type="hackathon">Hackathons</div>
+    <div class="chip" data-type="internship">Internships</div>
+    <div class="chip" data-type="competition">Competitions</div>
+  </div>
+  <div class="chip-group" id="sourceChips"></div>
+  <select id="sortSelect">
+    <option value="deadline_asc">Closing soonest</option>
+    <option value="deadline_desc">Closing latest</option>
+    <option value="title_asc">Title A–Z</option>
+  </select>
+  <div class="count-tag" id="countTag">0 listings</div>
+</div>
+
+<div class="board-wrap">
+  <div class="board-head">
+    <div>Status</div><div>Type</div><div>Opportunity</div><div>Location / Eligibility</div><div>Source</div><div>Closes</div><div></div>
+  </div>
+  <div id="boardBody"></div>
+</div>
+
+<footer>OPPORTUNITY BOARD — aggregated from Unstop, Kaggle, LeetCode, NASA Space Apps, IEEE DataPort, data.gov.in · demo data shown when no live feed is present</footer>
+
+<script>
+let allListings = [];
+let state = { search: "", type: "all", sources: new Set(), sort: "deadline_asc" };
+
+function fmtClock(){
+  const now = new Date();
+  document.getElementById('liveClock').textContent = now.toLocaleTimeString('en-IN', {hour12:false});
+  document.getElementById('liveDate').textContent = now.toLocaleDateString('en-IN', {weekday:'short', day:'2-digit', month:'short', year:'numeric'});
+}
+setInterval(fmtClock, 1000); fmtClock();
+
+function statusFor(deadline){
+  if(!deadline) return {cls:'status-open', label:'Open'};
+  const diffMs = new Date(deadline) - new Date();
+  const hours = diffMs / 36e5;
+  if (diffMs < 0) return {cls:'status-closed', label:'Closed'};
+  if (hours <= 72) return {cls:'status-soon', label:'Closing soon'};
+  return {cls:'status-open', label:'Open'};
+}
+
+function relTime(deadline){
+  if(!deadline) return '';
+  const diffMs = new Date(deadline) - new Date();
+  if (diffMs < 0) return 'departed';
+  const days = Math.floor(diffMs / 864e5);
+  const hours = Math.floor((diffMs % 864e5)/36e5);
+  if (days > 0) return `in ${days}d ${hours}h`;
+  const mins = Math.floor((diffMs % 36e5)/6e4);
+  return `in ${hours}h ${mins}m`;
+}
+
+function fmtDate(d){
+  if(!d) return '—';
+  const dt = new Date(d);
+  if (isNaN(dt)) return d;
+  return dt.toLocaleString('en-IN', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'});
+}
+
+function buildSourceChips(){
+  const sources = [...new Set(allListings.map(l => l.source))].sort();
+  const wrap = document.getElementById('sourceChips');
+  wrap.innerHTML = '';
+  sources.forEach(s => {
+    const chip = document.createElement('div');
+    chip.className = 'chip';
+    chip.dataset.source = s;
+    chip.textContent = s.replace('_',' ');
+    chip.addEventListener('click', () => {
+      chip.classList.toggle('active');
+      if (chip.classList.contains('active')) state.sources.add(s);
+      else state.sources.delete(s);
+      render();
+    });
+    wrap.appendChild(chip);
+  });
+}
+
+function render(){
+  let items = allListings.filter(l => {
+    if (state.type !== 'all' && l.type !== state.type) return false;
+    if (state.sources.size > 0 && !state.sources.has(l.source)) return false;
+    if (state.search){
+      const hay = `${l.title} ${l.organisation} ${l.location}`.toLowerCase();
+      if (!hay.includes(state.search.toLowerCase())) return false;
+    }
+    return true;
+  });
+
+  items.sort((a,b) => {
+    if (state.sort === 'title_asc') return (a.title||'').localeCompare(b.title||'');
+    const da = a.deadline ? new Date(a.deadline) : new Date(8640000000000000);
+    const db = b.deadline ? new Date(b.deadline) : new Date(8640000000000000);
+    return state.sort === 'deadline_desc' ? db - da : da - db;
+  });
+
+  document.getElementById('countTag').textContent = `${items.length} listing${items.length===1?'':'s'}`;
+
+  const body = document.getElementById('boardBody');
+  body.innerHTML = '';
+
+  if (items.length === 0){
+    body.innerHTML = `<div class="empty-state">NO DEPARTURES MATCH THESE FILTERS<br>Try clearing a filter or search term.</div>`;
+    return;
+  }
+
+  items.forEach((l, i) => {
+    const st = statusFor(l.deadline);
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.style.animationDelay = `${Math.min(i,12) * 25}ms`;
+    row.innerHTML = `
+      <div data-label="Status"><span class="status-pill ${st.cls}"><span class="dot"></span>${st.label}</span></div>
+      <div data-label="Type"><span class="type-badge type-${l.type}">${l.type}</span></div>
+      <div class="title-cell" data-label="Opportunity">
+        <div class="title">${escapeHtml(l.title || 'Untitled')}</div>
+        <div class="org">${escapeHtml(l.organisation || '')}</div>
+      </div>
+      <div data-label="Details">
+        <div class="loc-cell">${escapeHtml(l.location || '—')}</div>
+        <div class="elig-cell">${escapeHtml(l.eligibility || '')}</div>
+      </div>
+      <div class="source-tag" data-label="Source">${l.source ? l.source.replace('_',' ') : '—'}</div>
+      <div class="closes-cell" data-label="Closes">
+        <div class="date">${fmtDate(l.deadline)}</div>
+        <div class="rel" style="color:${st.cls==='status-soon'?'var(--status-soon)':'var(--text-muted)'}">${relTime(l.deadline)}</div>
+      </div>
+      <div data-label=""><a class="view-link" href="${l.url || '#'}" target="_blank" rel="noopener">View →</a></div>
+    `;
+    body.appendChild(row);
+  });
+
+  renderNextDeparture(items);
+}
+
+function renderNextDeparture(items){
+  const upcoming = items.filter(l => l.deadline && new Date(l.deadline) > new Date())
+                         .sort((a,b) => new Date(a.deadline) - new Date(b.deadline));
+  const box = document.getElementById('nextDeparture');
+  if (upcoming.length === 0){ box.style.display = 'none'; return; }
+  const l = upcoming[0];
+  box.style.display = 'flex';
+  box.innerHTML = `
+    <div>
+      <div class="label">NEXT TO CLOSE</div>
+      <div class="title">${escapeHtml(l.title)}</div>
+      <div class="meta">${escapeHtml(l.organisation || '')} · ${escapeHtml(l.location || '')}</div>
+    </div>
+    <div class="countdown">${relTime(l.deadline)}</div>
+  `;
+}
+
+function escapeHtml(str){
+  return String(str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+document.getElementById('searchInput').addEventListener('input', e => { state.search = e.target.value; render(); });
+document.getElementById('sortSelect').addEventListener('change', e => { state.sort = e.target.value; render(); });
+document.querySelectorAll('#typeChips .chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    document.querySelectorAll('#typeChips .chip').forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+    state.type = chip.dataset.type;
+    render();
+  });
+});
+
+async function init(){
+  const banner = document.getElementById('dataBanner');
+  try {
+    const res = await fetch('all_listings.json', {cache:'no-store'});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!Array.isArray(data) || data.length === 0) throw new Error('file is empty');
+    allListings = data;
+    const perSource = {};
+    data.forEach(l => { perSource[l.source] = (perSource[l.source]||0) + 1; });
+    const breakdown = Object.entries(perSource).map(([s,c]) => `${s}: ${c}`).join(' · ');
+    banner.innerHTML = `<span>Loaded <strong>${data.length}</strong> live listings from all_listings.json</span><span>${breakdown}</span>`;
+    buildSourceChips();
+    render();
+  } catch (e) {
+    allListings = [];
+    banner.innerHTML = `<span><strong>all_listings.json</strong> not found or empty (${e.message}). Run <strong>python multi_source_connector.py</strong> in this folder, then reload the page.</span>`;
+    document.getElementById('boardBody').innerHTML = `<div class="empty-state">NO DATA LOADED<br>Run multi_source_connector.py in this folder to populate all_listings.json, then refresh.</div>`;
+    document.getElementById('countTag').textContent = '0 listings';
+  }
+}
+init();
+</script>
+</body>
+</html>
