@@ -276,51 +276,25 @@ def normalize_devpost(item: dict) -> dict:
 # 3. Kaggle  (official API - needs credentials)
 # ---------------------------------------------------------------------
 
-KAGGLE_FIX_NOTE = ("CONFIRMED FROM A REAL RUN: hitting the raw REST endpoint by hand "
-                    "(basic auth over requests.get) returns 400 Bad Request. Kaggle's "
-                    "own API has tightened/changed what it expects, and reverse-"
-                    "engineering that by hand isn't worth it when they ship an "
-                    "official client. Fix: pip install kaggle.")
-
-
 def fetch_kaggle(max_results: int = 30):
-    username = os.environ.get("KAGGLE_USERNAME")
-    key = os.environ.get("KAGGLE_KEY")
-
-    if not username or not key:
-        kaggle_json = os.path.expanduser("~/.kaggle/kaggle.json")
-        if os.path.exists(kaggle_json):
-            with open(kaggle_json) as f:
-                creds = json.load(f)
-            username, key = creds.get("username"), creds.get("key")
-
-    if not username or not key:
-        print("[kaggle] no credentials found, skipping "
-              "(set KAGGLE_USERNAME/KAGGLE_KEY or ~/.kaggle/kaggle.json)")
-        return []
-
     try:
         from kaggle.api.kaggle_api_extended import KaggleApi
     except ImportError:
-        print(f"[kaggle] {KAGGLE_FIX_NOTE}")
-        print("[kaggle] `kaggle` package isn't installed - run "
-              "`pip install kaggle` to enable this source. Skipping.")
+        print("[kaggle] `kaggle` package isn't installed - run `pip install kaggle`. Skipping.")
         return []
 
     try:
         api = KaggleApi()
-        api.authenticate()  # picks up the same env vars / kaggle.json
+        api.authenticate()
         comps = api.competitions_list(sort_by="latestDeadline")
     except Exception as e:
         print(f"[kaggle] official client call failed: {e}")
         return []
 
-    return [normalize_kaggle_obj(c) for c in comps[:max_results]]
+    return [normalize_kaggle_obj(c) for c in comps.competitions[:max_results]]
 
 
 def normalize_kaggle_obj(c) -> dict:
-    """The official kaggle package returns Competition objects, not raw
-    dicts - same fields, different access pattern than normalize_kaggle."""
     reward = getattr(c, "reward", None)
     return base_record(
         type="competition",
@@ -335,6 +309,7 @@ def normalize_kaggle_obj(c) -> dict:
         source="kaggle",
         raw_id=getattr(c, "ref", None),
     )
+
 
 
 # ---------------------------------------------------------------------
@@ -539,97 +514,139 @@ def normalize_codechef(item: dict) -> dict:
 
 
 # ---------------------------------------------------------------------
-# 7. Devfolio  (BEST-EFFORT stub - GraphQL query shape is a guess, you
-#    need to confirm it against a live Network-tab capture before this
-#    is reliable)
+# 7. Devfolio (using NEXT_DATA JSON extraction)
 # ---------------------------------------------------------------------
 
-DEVFOLIO_GRAPHQL_URL = "https://api.devfolio.co/graphql"
-
-# NOTE: this query is a best-effort reconstruction, not a confirmed-working
-# one. Open devfolio.co in a browser, filter/browse hackathons, open
-# DevTools -> Network -> find the request to api.devfolio.co/graphql, and
-# copy the real query + variables here before relying on this.
-DEVFOLIO_GRAPHQL_QUERY = """
-query Hackathons($first: Int) {
-  hackathons(first: $first) {
-    edges {
-      node {
-        uuid
-        name
-        slug
-        tagline
-        startDate
-        endDate
-        applicationDeadline
-        location
-        online
-      }
-    }
-  }
-}
-"""
-
-
-def fetch_devfolio(first: int = 30, enabled: bool = False):
-    """
-    CONFIRMED FROM A REAL RUN: this returned 404, not a GraphQL error.
-    A 404 means the endpoint URL itself is wrong (not just the query
-    shape) - Devfolio's actual GraphQL path may be versioned, behind a
-    different subdomain, or may have moved. Disabled by default
-    (enabled=False) so it doesn't waste your time on every run.
-
-    To fix: open devfolio.co in a browser, open DevTools -> Network,
-    browse/filter hackathons, find the actual POST request Devfolio's
-    frontend makes, copy its real URL + query + variables here, then
-    call fetch_devfolio(enabled=True).
-    """
-    if not enabled:
-        print("[devfolio] disabled by default - confirmed 404 on the guessed "
-              "endpoint URL, needs a real capture from browser DevTools "
-              "before it's worth enabling. See docstring.")
-        return []
-
+def fetch_devfolio():
+    url = "https://devfolio.co/hackathons"
     try:
-        resp = requests.post(
-            DEVFOLIO_GRAPHQL_URL,
-            headers={**UA_HEADERS, "Content-Type": "application/json"},
-            json={"query": DEVFOLIO_GRAPHQL_QUERY, "variables": {"first": first}},
-            timeout=15,
-        )
+        resp = requests.get(url, headers=UA_HEADERS, timeout=15)
         resp.raise_for_status()
-        payload = resp.json()
     except requests.RequestException as e:
         print(f"[devfolio] request failed: {e}")
         return []
-    except ValueError:
-        print("[devfolio] non-JSON response, stopping.")
+
+    if not HAVE_BS4:
+        print("[devfolio] beautifulsoup4 not installed. Skipping.")
         return []
 
-    if "errors" in payload:
-        print(f"[devfolio] GraphQL returned errors (query shape is likely "
-              f"stale - see the note above DEVFOLIO_GRAPHQL_QUERY): "
-              f"{payload['errors']}")
+    soup = BeautifulSoup(resp.text, 'html.parser')
+    script = soup.find('script', id='__NEXT_DATA__')
+    if not script:
+        print("[devfolio] __NEXT_DATA__ script tag not found.")
         return []
 
-    edges = (((payload.get("data") or {}).get("hackathons") or {}).get("edges")) or []
-    return [normalize_devfolio(e.get("node", {})) for e in edges]
+    try:
+        data = json.loads(script.string)
+        queries = data.get('props', {}).get('pageProps', {}).get('dehydratedState', {}).get('queries', [])
+    except (json.JSONDecodeError, AttributeError) as e:
+        print(f"[devfolio] failed to parse __NEXT_DATA__: {e}")
+        return []
 
+    all_hackathons = []
+    for q in queries:
+        q_data = q.get('state', {}).get('data', {})
+        for key in ['open_hackathons', 'upcoming_hackathons']:
+            if key in q_data:
+                all_hackathons.extend(q_data[key])
+
+    results = []
+    for h in all_hackathons:
+        results.append(normalize_devfolio(h))
+
+    return results
 
 def normalize_devfolio(item: dict) -> dict:
+    name = item.get('name')
+    slug = item.get('slug')
+    starts_at = item.get('starts_at')
+    ends_at = item.get('ends_at')
+    is_online = item.get('is_online')
+    themes = item.get('themes', [])
+    
+    eligibility_list = [t.get('name') for t in themes if t.get('name')]
+    eligibility = ", ".join(eligibility_list) if eligibility_list else None
+    
+    url = f"https://{slug}.devfolio.co" if slug else None
+    location = "online" if is_online else "offline"
+    
     return base_record(
         type="hackathon",
-        title=item.get("name"),
+        title=name,
         organisation="Devfolio",
-        deadline=item.get("applicationDeadline"),
-        start_date=item.get("startDate"),
-        location="online" if item.get("online") else (item.get("location") or "unknown"),
-        eligibility=item.get("tagline"),
+        deadline=ends_at,
+        start_date=starts_at,
+        location=location,
+        eligibility=eligibility,
         stipend=None,
-        url=f"https://{item.get('slug')}.devfolio.co" if item.get("slug") else None,
+        url=url,
         source="devfolio",
-        raw_id=item.get("uuid"),
+        raw_id=item.get('uuid')
     )
+
+# ---------------------------------------------------------------------
+# 7.5. MLH (Major League Hacking)
+# ---------------------------------------------------------------------
+
+def fetch_mlh(season="2026"):
+    url = f"https://mlh.io/seasons/{season}/events"
+    try:
+        resp = requests.get(url, headers=UA_HEADERS, timeout=15)
+        resp.raise_for_status()
+    except requests.RequestException as e:
+        print(f"[mlh] request failed: {e}")
+        return []
+
+    if not HAVE_BS4:
+        print("[mlh] beautifulsoup4 not installed. Skipping.")
+        return []
+
+    soup = BeautifulSoup(resp.text, 'html.parser')
+    event_links = soup.find_all('a', class_='group')
+    results = []
+
+    for a in event_links:
+        link = a.get('href')
+        
+        start_date_meta = a.find('meta', itemprop='startDate')
+        end_date_meta = a.find('meta', itemprop='endDate')
+        
+        start_date = start_date_meta.get('content') if start_date_meta else None
+        end_date = end_date_meta.get('content') if end_date_meta else None
+        
+        title_h4 = a.find('h4')
+        title = title_h4.text.strip() if title_h4 else "Unknown Event"
+        
+        location = "Unknown"
+        loc_div = a.find('div', itemprop='location')
+        if loc_div:
+            loc_span = loc_div.find('span', itemprop='name')
+            if loc_span:
+                location = loc_span.text.strip().replace('\n', '').replace('  ', ' ')
+
+        eligibility = "Unknown"
+        format_span = a.find('span', class_='tracking-wide')
+        if format_span:
+            eligibility = format_span.text.strip()
+
+        raw_id = link.split('?')[0] if link else title
+        
+        record = base_record(
+            type="hackathon",
+            title=title,
+            organisation="MLH (Major League Hacking)",
+            deadline=start_date,
+            start_date=start_date,
+            location=location,
+            eligibility=eligibility,
+            stipend=None,
+            url=link,
+            source="mlh",
+            raw_id=raw_id
+        )
+        results.append(record)
+
+    return results
 
 
 # ---------------------------------------------------------------------
@@ -717,7 +734,8 @@ if __name__ == "__main__":
     all_results.extend(run_source("Internshala internships", fetch_internshala, max_pages=3))
     all_results.extend(run_source("Topcoder challenges", fetch_topcoder, max_pages=3))
     all_results.extend(run_source("CodeChef contests", fetch_codechef))
-    all_results.extend(run_source("Devfolio hackathons (best-effort, verify query shape)", fetch_devfolio))
+    all_results.extend(run_source("Devfolio hackathons", fetch_devfolio))
+    all_results.extend(run_source("MLH hackathons", fetch_mlh))
     all_results.extend(run_source("data.gov.in (stub - needs resource_id + api key)", fetch_data_gov_in))
 
     per_source = {}
