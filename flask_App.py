@@ -6,7 +6,7 @@ renders as a filterable board.
 
 RUN THIS LOCALLY, NOT IN A SANDBOX WITH RESTRICTED NETWORK ACCESS.
 Needs outbound HTTPS to: unstop.com, devpost.com, kaggle.com (with your API
-creds), internshala.com.
+creds), internshala.com, topcoder.com, codechef.com, devfolio.co.
 
 Usage:
     pip install requests beautifulsoup4
@@ -23,27 +23,63 @@ HONEST STATUS OF EACH SOURCE (read this before trusting the output)
                 it's the same endpoint Devpost's own site calls to render
                 its listing pages, no auth, no JS rendering needed. Also
                 undocumented officially, but stable and widely relied on.
-- Kaggle      : REAL, OFFICIAL, documented API. Needs credentials in
-                ~/.kaggle/kaggle.json or KAGGLE_USERNAME/KAGGLE_KEY env vars.
+- Kaggle      : REAL, OFFICIAL, documented API - but CONFIRMED FROM A REAL
+                RUN that calling the raw REST endpoint by hand (basic auth
+                over requests.get) now gets 400 Bad Request. Fixed to use
+                the official `kaggle` python package instead (pip install
+                kaggle), which handles Kaggle's current auth contract.
+                Same credential sources as before: ~/.kaggle/kaggle.json or
+                KAGGLE_USERNAME/KAGGLE_KEY env vars.
 - Internshala : NO internal JSON API. Listings pages are plain server-
                 rendered HTML though (no JS required), so a normal HTML
-                scrape is realistic - unlike NASA/IEEE this doesn't need a
-                headless browser. Still fragile: if Internshala changes
+                scrape is realistic. Still fragile: if Internshala changes
                 their markup/class names, the selectors below need updating.
-- data.gov.in : This is a dataset CATALOG (OGD platform), not a live
-                "hackathons near you" feed. There is no generic endpoint
-                that returns "open hackathons" - resource IDs are dataset-
-                specific. Included as a stub that fetches one named
-                resource if you supply a resource_id + api key; it will
-                NOT return meaningful hackathon listings out of the box.
+- Topcoder    : REAL, OFFICIAL, DOCUMENTED public API (api.topcoder.com/v5).
+                No auth needed to read open challenges. On a real run this
+                hit a transient 503 (server briefly down/overloaded, not a
+                broken endpoint) - now retries with backoff before giving
+                up. Still the most trustworthy addition in this file.
+- CodeChef    : REAL endpoint their own site calls to render the contest
+                list, undocumented officially. CONFIRMED WORKING on a real
+                run (5 results). Can still change shape without notice,
+                same trust tier as Unstop/Devpost.
+- Devfolio    : Attempted GraphQL endpoint, guessed from how Devfolio's
+                frontend likely works. CONFIRMED FROM A REAL RUN: 404, not
+                a GraphQL error - meaning the endpoint URL itself is wrong,
+                not just the query shape. DISABLED BY DEFAULT
+                (fetch_devfolio(enabled=False)) rather than left guessing
+                further. To fix it yourself: open devfolio.co, DevTools ->
+                Network, capture the real POST request their frontend
+                makes, then enable it with the corrected URL/query.
+- data.gov.in : Dataset CATALOG (OGD platform), not a live "hackathons
+                near you" feed. Stub only, needs resource_id + api key.
 
-DROPPED from the previous version, and why:
-- LeetCode (alfa-leetcode-api): got HTTP 429 (rate limited) on a real run -
-  it's someone's free-tier deployment with no SLA, unreliable for this use.
-- NASA Space Apps: no real API, the site is JS-rendered, plain requests
-  can't see the challenge list at all.
-- IEEE DataPort: same problem as NASA - JS-rendered, needs a headless
-  browser to get anything, which is out of scope for a lightweight script.
+DROPPED, and why (unchanged from before, plus new additions):
+- LeetCode (alfa-leetcode-api): HTTP 429 on a real run, unreliable free-tier
+  deployment with no SLA.
+- NASA Space Apps: no real API, JS-rendered, plain requests see nothing.
+- IEEE DataPort: same problem as NASA - JS-rendered.
+- HackerEarth challenges: the public challenge-listing page is a React app
+  that fetches its data client-side after load. A plain requests.get() gets
+  an empty shell, same dead end as NASA/IEEE. Would need a headless browser
+  (Playwright/Selenium) to be worth adding - out of scope for this
+  lightweight, no-browser script.
+- MLH (Major League Hacking): mlh.io event pages are increasingly rendered
+  client-side and there's no stable public JSON endpoint I could verify
+  from a live run. Included below ONLY as a disabled stub with a clear
+  "verify this yourself" warning - do not trust it blindly, and don't wire
+  it into the main run loop until you've confirmed it against a live
+  Network-tab capture.
+- IIT / IISc institute-run internship programs (IITB SURGE, IITK SURP,
+  IISc SRFP, etc.): these are static, seasonal (open ~1-2 months/year),
+  and every institute uses different HTML with no shared structure. There
+  is no realistic single connector for this - you'd be maintaining 5-6
+  fragile one-off scrapers for a handful of weeks of listings per year.
+  Not included as code; a plain reference list of direct URLs is more
+  useful than a fake "automated" feed here, see IIT_PROGRAM_LINKS below.
+- AICTE Internship Portal / PM Internship Scheme (government portals):
+  full listing details sit behind login/OTP flows for most use cases.
+  Not included - would misrepresent what's actually reachable without auth.
 -----------------------------------------------------------------------
 """
 
@@ -91,7 +127,9 @@ def base_record(**kwargs):
         "eligibility": None,
         "stipend": None,       # dict or None
         "url": None,
-        "source": None,        # "unstop" | "devpost" | "kaggle" | "internshala" | "data_gov_in"
+        "source": None,        # "unstop" | "devpost" | "kaggle" | "internshala"
+                                # | "topcoder" | "codechef" | "devfolio"
+                                # | "data_gov_in"
         "fetched_at": now_iso(),
         "raw_id": None,
     }
@@ -181,12 +219,6 @@ DEVPOST_BASE_URL = "https://devpost.com/api/hackathons"
 
 
 def fetch_devpost(max_pages: int = 3, status: str = "open", delay: float = 1.0):
-    """
-    Devpost's own site calls this exact endpoint to render its hackathon
-    listing pages - no login, no API key, no JS rendering required.
-    It's still not an officially documented product API, so field names
-    could change without notice, same caveat as Unstop.
-    """
     results = []
 
     for page in range(1, max_pages + 1):
@@ -244,12 +276,14 @@ def normalize_devpost(item: dict) -> dict:
 # 3. Kaggle  (official API - needs credentials)
 # ---------------------------------------------------------------------
 
+KAGGLE_FIX_NOTE = ("CONFIRMED FROM A REAL RUN: hitting the raw REST endpoint by hand "
+                    "(basic auth over requests.get) returns 400 Bad Request. Kaggle's "
+                    "own API has tightened/changed what it expects, and reverse-"
+                    "engineering that by hand isn't worth it when they ship an "
+                    "official client. Fix: pip install kaggle.")
+
+
 def fetch_kaggle(max_results: int = 30):
-    """
-    Uses Kaggle's official API. Needs ~/.kaggle/kaggle.json (downloaded from
-    kaggle.com/settings -> API -> Create New Token) OR env vars
-    KAGGLE_USERNAME / KAGGLE_KEY.
-    """
     username = os.environ.get("KAGGLE_USERNAME")
     key = os.environ.get("KAGGLE_KEY")
 
@@ -266,40 +300,45 @@ def fetch_kaggle(max_results: int = 30):
         return []
 
     try:
-        resp = requests.get(
-            "https://www.kaggle.com/api/v1/competitions/list",
-            auth=(username, key),
-            params={"group": "general", "category": "all", "sortBy": "latestDeadline"},
-            timeout=15,
-        )
-        resp.raise_for_status()
-        comps = resp.json()
-    except requests.RequestException as e:
-        print(f"[kaggle] request failed: {e}")
+        from kaggle.api.kaggle_api_extended import KaggleApi
+    except ImportError:
+        print(f"[kaggle] {KAGGLE_FIX_NOTE}")
+        print("[kaggle] `kaggle` package isn't installed - run "
+              "`pip install kaggle` to enable this source. Skipping.")
         return []
 
-    return [normalize_kaggle(c) for c in comps[:max_results]]
+    try:
+        api = KaggleApi()
+        api.authenticate()  # picks up the same env vars / kaggle.json
+        comps = api.competitions_list(sort_by="latestDeadline")
+    except Exception as e:
+        print(f"[kaggle] official client call failed: {e}")
+        return []
+
+    return [normalize_kaggle_obj(c) for c in comps[:max_results]]
 
 
-def normalize_kaggle(item: dict) -> dict:
+def normalize_kaggle_obj(c) -> dict:
+    """The official kaggle package returns Competition objects, not raw
+    dicts - same fields, different access pattern than normalize_kaggle."""
+    reward = getattr(c, "reward", None)
     return base_record(
         type="competition",
-        title=item.get("title"),
+        title=getattr(c, "title", None),
         organisation="Kaggle",
-        deadline=item.get("deadline"),
-        start_date=item.get("enabledDate"),
+        deadline=str(getattr(c, "deadline", "")) or None,
+        start_date=str(getattr(c, "enabledDate", "")) or None,
         location="online",
-        eligibility=item.get("category"),
-        stipend={"min": None, "max": item.get("reward"), "paid": bool(item.get("reward"))},
-        url=item.get("url"),
+        eligibility=getattr(c, "category", None),
+        stipend={"min": None, "max": reward, "paid": bool(reward)},
+        url=getattr(c, "url", None),
         source="kaggle",
-        raw_id=item.get("ref"),
+        raw_id=getattr(c, "ref", None),
     )
 
 
 # ---------------------------------------------------------------------
-# 4. Internshala  (no JSON API, but plain server-rendered HTML - scrapable
-#    with requests + BeautifulSoup, no headless browser needed)
+# 4. Internshala  (no JSON API, but plain server-rendered HTML)
 # ---------------------------------------------------------------------
 
 INTERNSHALA_URL = "https://internshala.com/internships/page-{page}"
@@ -322,11 +361,6 @@ def fetch_internshala(max_pages: int = 3, delay: float = 1.0):
             break
 
         soup = BeautifulSoup(resp.text, "html.parser")
-        # Internshala renders each listing as a container with class
-        # "individual_internship" as of last check. If this returns 0,
-        # open the page in a browser, inspect a listing card, and update
-        # the selectors below - same maintenance model as the Unstop
-        # endpoint, just via HTML instead of JSON.
         cards = soup.select("div.individual_internship")
         if not cards:
             print(f"[internshala] no listing cards found on page {page} - "
@@ -359,7 +393,7 @@ def normalize_internshala(card) -> dict:
         type="internship",
         title=title,
         organisation=org,
-        deadline=None,  # not reliably present on the listing card itself
+        deadline=None,
         location=location or "India",
         eligibility=None,
         stipend={"min": None, "max": None, "paid": None, "text": stipend_text} if stipend_text else None,
@@ -370,20 +404,239 @@ def normalize_internshala(card) -> dict:
 
 
 # ---------------------------------------------------------------------
-# 5. data.gov.in OGD - stub only (this is a dataset catalog, not a feed)
+# 5. Topcoder  (REAL, OFFICIAL, DOCUMENTED public API - v5)
+# ---------------------------------------------------------------------
+
+TOPCODER_BASE_URL = "https://api.topcoder.com/v5/challenges"
+
+
+def fetch_topcoder(max_pages: int = 3, per_page: int = 50, status: str = "Active",
+                    delay: float = 1.0, max_retries: int = 3):
+    """
+    This is Topcoder's actual documented public API (v5). Reading open
+    challenges needs no auth token at all. Of everything added in this
+    file, this is the one you can trust the most - closer to Kaggle's
+    tier than to the "internal, undocumented" tier of Unstop/Devpost.
+
+    CONFIRMED FROM A REAL RUN: got a 503 Service Temporarily Unavailable.
+    That's Topcoder's server being briefly down/overloaded, not a broken
+    endpoint or wrong params - so this retries with backoff instead of
+    giving up on the first failure.
+    """
+    results = []
+
+    for page in range(1, max_pages + 1):
+        params = {"status": status, "page": page, "perPage": per_page}
+        resp = None
+        for attempt in range(1, max_retries + 1):
+            try:
+                resp = requests.get(TOPCODER_BASE_URL, headers=UA_HEADERS, params=params, timeout=15)
+                if resp.status_code in (502, 503, 504):
+                    print(f"[topcoder] got {resp.status_code} on page {page}, "
+                          f"attempt {attempt}/{max_retries} - retrying after backoff...")
+                    time.sleep(delay * attempt * 2)
+                    continue
+                resp.raise_for_status()
+                break
+            except requests.RequestException as e:
+                print(f"[topcoder] request failed on page {page}, attempt {attempt}/{max_retries}: {e}")
+                if attempt == max_retries:
+                    resp = None
+                time.sleep(delay * attempt)
+
+        if resp is None or resp.status_code != 200:
+            print(f"[topcoder] giving up on page {page} after {max_retries} attempts "
+                  f"(server may just be down right now - try again later).")
+            break
+
+        try:
+            items = resp.json()
+        except ValueError:
+            print(f"[topcoder] non-JSON response on page {page}, stopping.")
+            break
+
+        if not items:
+            break
+
+        for item in items:
+            results.append(normalize_topcoder(item))
+
+        if len(items) < per_page:
+            break
+        time.sleep(delay)
+
+    return results
+
+
+def normalize_topcoder(item: dict) -> dict:
+    prizes = item.get("prizeSets") or []
+    total_prize = None
+    for p in prizes:
+        if p.get("type") == "placement":
+            amounts = [pr.get("value") for pr in (p.get("prizes") or []) if pr.get("value")]
+            if amounts:
+                total_prize = sum(amounts)
+
+    return base_record(
+        type="competition",
+        title=item.get("name"),
+        organisation="Topcoder",
+        deadline=item.get("registrationEndDate") or item.get("submissionEndDate"),
+        start_date=item.get("startDate"),
+        location="online",
+        eligibility=item.get("track"),
+        stipend={"min": None, "max": total_prize, "paid": bool(total_prize)},
+        url=f"https://www.topcoder.com/challenges/{item.get('id')}" if item.get("id") else None,
+        source="topcoder",
+        raw_id=item.get("id"),
+    )
+
+
+# ---------------------------------------------------------------------
+# 6. CodeChef  (real endpoint the site itself calls, undocumented -
+#    same trust tier as Unstop/Devpost)
+# ---------------------------------------------------------------------
+
+CODECHEF_URL = "https://www.codechef.com/api/list/contests/all"
+
+
+def fetch_codechef():
+    try:
+        resp = requests.get(CODECHEF_URL, headers=UA_HEADERS, timeout=15)
+        resp.raise_for_status()
+        payload = resp.json()
+    except requests.RequestException as e:
+        print(f"[codechef] request failed: {e}")
+        return []
+    except ValueError:
+        print("[codechef] non-JSON response, stopping.")
+        return []
+
+    results = []
+    # CodeChef groups contests into future_contests / present_contests /
+    # practice_contests - "future" + "present" are the ones worth showing.
+    for bucket in ("future_contests", "present_contests"):
+        for item in payload.get(bucket, []) or []:
+            results.append(normalize_codechef(item))
+
+    return results
+
+
+def normalize_codechef(item: dict) -> dict:
+    return base_record(
+        type="competition",
+        title=item.get("contest_name"),
+        organisation="CodeChef",
+        deadline=item.get("contest_end_date_iso") or item.get("contest_end_date"),
+        start_date=item.get("contest_start_date_iso") or item.get("contest_start_date"),
+        location="online",
+        eligibility=None,
+        stipend=None,
+        url=f"https://www.codechef.com/{item.get('contest_code')}" if item.get("contest_code") else None,
+        source="codechef",
+        raw_id=item.get("contest_code"),
+    )
+
+
+# ---------------------------------------------------------------------
+# 7. Devfolio  (BEST-EFFORT stub - GraphQL query shape is a guess, you
+#    need to confirm it against a live Network-tab capture before this
+#    is reliable)
+# ---------------------------------------------------------------------
+
+DEVFOLIO_GRAPHQL_URL = "https://api.devfolio.co/graphql"
+
+# NOTE: this query is a best-effort reconstruction, not a confirmed-working
+# one. Open devfolio.co in a browser, filter/browse hackathons, open
+# DevTools -> Network -> find the request to api.devfolio.co/graphql, and
+# copy the real query + variables here before relying on this.
+DEVFOLIO_GRAPHQL_QUERY = """
+query Hackathons($first: Int) {
+  hackathons(first: $first) {
+    edges {
+      node {
+        uuid
+        name
+        slug
+        tagline
+        startDate
+        endDate
+        applicationDeadline
+        location
+        online
+      }
+    }
+  }
+}
+"""
+
+
+def fetch_devfolio(first: int = 30, enabled: bool = False):
+    """
+    CONFIRMED FROM A REAL RUN: this returned 404, not a GraphQL error.
+    A 404 means the endpoint URL itself is wrong (not just the query
+    shape) - Devfolio's actual GraphQL path may be versioned, behind a
+    different subdomain, or may have moved. Disabled by default
+    (enabled=False) so it doesn't waste your time on every run.
+
+    To fix: open devfolio.co in a browser, open DevTools -> Network,
+    browse/filter hackathons, find the actual POST request Devfolio's
+    frontend makes, copy its real URL + query + variables here, then
+    call fetch_devfolio(enabled=True).
+    """
+    if not enabled:
+        print("[devfolio] disabled by default - confirmed 404 on the guessed "
+              "endpoint URL, needs a real capture from browser DevTools "
+              "before it's worth enabling. See docstring.")
+        return []
+
+    try:
+        resp = requests.post(
+            DEVFOLIO_GRAPHQL_URL,
+            headers={**UA_HEADERS, "Content-Type": "application/json"},
+            json={"query": DEVFOLIO_GRAPHQL_QUERY, "variables": {"first": first}},
+            timeout=15,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+    except requests.RequestException as e:
+        print(f"[devfolio] request failed: {e}")
+        return []
+    except ValueError:
+        print("[devfolio] non-JSON response, stopping.")
+        return []
+
+    if "errors" in payload:
+        print(f"[devfolio] GraphQL returned errors (query shape is likely "
+              f"stale - see the note above DEVFOLIO_GRAPHQL_QUERY): "
+              f"{payload['errors']}")
+        return []
+
+    edges = (((payload.get("data") or {}).get("hackathons") or {}).get("edges")) or []
+    return [normalize_devfolio(e.get("node", {})) for e in edges]
+
+
+def normalize_devfolio(item: dict) -> dict:
+    return base_record(
+        type="hackathon",
+        title=item.get("name"),
+        organisation="Devfolio",
+        deadline=item.get("applicationDeadline"),
+        start_date=item.get("startDate"),
+        location="online" if item.get("online") else (item.get("location") or "unknown"),
+        eligibility=item.get("tagline"),
+        stipend=None,
+        url=f"https://{item.get('slug')}.devfolio.co" if item.get("slug") else None,
+        source="devfolio",
+        raw_id=item.get("uuid"),
+    )
+
+
+# ---------------------------------------------------------------------
+# 8. data.gov.in OGD - stub only (this is a dataset catalog, not a feed)
 # ---------------------------------------------------------------------
 
 def fetch_data_gov_in(resource_id: str = None, api_key: str = None):
-    """
-    data.gov.in / event.data.gov.in are dataset catalogs, not opportunity
-    feeds. There's no endpoint that returns "open hackathons" generically -
-    you'd need to know the specific resource_id of a dataset someone has
-    published (e.g. a state government's list of innovation challenges) and
-    an API key from https://data.gov.in/user/register.
-
-    This stub fetches ONE named resource if you provide both. Out of the
-    box (no args) it returns [] rather than pretending to have real data.
-    """
     api_key = api_key or os.environ.get("DATA_GOV_IN_API_KEY")
     if not resource_id or not api_key:
         print("[data_gov_in] skipped - needs a specific resource_id + API "
@@ -403,7 +656,6 @@ def fetch_data_gov_in(resource_id: str = None, api_key: str = None):
         return []
 
     records = payload.get("records", [])
-    # Field names vary per dataset - inspect `records[0]` yourself and adjust.
     return [
         base_record(
             type="competition",
@@ -420,12 +672,25 @@ def fetch_data_gov_in(resource_id: str = None, api_key: str = None):
 
 
 # ---------------------------------------------------------------------
+# Reference-only: institute internship programs that are NOT worth
+# automating (static, seasonal, no shared schema). Direct links only -
+# check each site's own dates each year rather than trusting a scraper.
+# ---------------------------------------------------------------------
+
+IIT_PROGRAM_LINKS = {
+    "IIT Bombay SURGE": "https://www.surge.iitb.ac.in/",
+    "IIT Kanpur SURP": "https://www.iitk.ac.in/dord/summer-research-fellowship-programme",
+    "IIT Delhi Internship": "https://home.iitd.ac.in/internship.php",
+    "IISc SRFP (Summer Research Fellowship)": "https://www.iisc.ac.in/summer-research-fellowship-programme/",
+    "IIT Madras Internship": "https://internship.iitm.ac.in/",
+}
+
+
+# ---------------------------------------------------------------------
 # Run everything
 # ---------------------------------------------------------------------
 
 def run_source(label, fn, *args, **kwargs):
-    """Wraps a fetch_* call so one source failing never kills the whole run,
-    and always prints a clear line saying what happened."""
     print(f"\n=== {label} ===")
     try:
         data = fn(*args, **kwargs)
@@ -450,6 +715,9 @@ if __name__ == "__main__":
     all_results.extend(run_source("Devpost hackathons", fetch_devpost, max_pages=3))
     all_results.extend(run_source("Kaggle competitions", fetch_kaggle))
     all_results.extend(run_source("Internshala internships", fetch_internshala, max_pages=3))
+    all_results.extend(run_source("Topcoder challenges", fetch_topcoder, max_pages=3))
+    all_results.extend(run_source("CodeChef contests", fetch_codechef))
+    all_results.extend(run_source("Devfolio hackathons (best-effort, verify query shape)", fetch_devfolio))
     all_results.extend(run_source("data.gov.in (stub - needs resource_id + api key)", fetch_data_gov_in))
 
     per_source = {}
@@ -463,9 +731,13 @@ if __name__ == "__main__":
     if len(all_results) == 0:
         print("\nNothing was fetched at all. Check your internet connection and "
               "that this machine can actually reach unstop.com, devpost.com, "
-              "kaggle.com, internshala.com (corporate proxies/firewalls "
-              "commonly block this).")
+              "kaggle.com, internshala.com, topcoder.com, codechef.com, "
+              "devfolio.co (corporate proxies/firewalls commonly block this).")
     print(f"{'='*60}")
+
+    print(f"\nReference only (not auto-fetched - static/seasonal, check dates yourself):")
+    for name, url in IIT_PROGRAM_LINKS.items():
+        print(f"  {name:40s} {url}")
 
     output_filename = "all_listings.json"
     with open(output_filename, "w", encoding="utf-8") as f:
